@@ -1,10 +1,4 @@
 # -*- coding: utf-8 -*-
-"""
-간결한 Discord 봇: 후원 / 뽑기 / 라이어게임
-- 1인 참가 테스트용 자동 진행
-- DM 안내 강화, 자동 설명 & 투표
-"""
-
 import os, random, discord, asyncio
 from discord.ext import commands
 from typing import Dict, List, Optional
@@ -14,7 +8,6 @@ ALLOWED_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 BASE_DIR = os.getcwd()
 DONATE_DIR = os.path.join(BASE_DIR, "images", "donate")
 SLOT_DIR = os.path.join(BASE_DIR, "images", "slot")
-TOKEN_FILE = os.path.join(BASE_DIR, "bot_token.txt")
 
 points: Dict[int,int] = {}
 liar_sessions: Dict[int,Dict] = {}
@@ -27,13 +20,12 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 # 유틸
 # -----------------------------
 def list_images(folder: str) -> List[str]:
-    if not os.path.isdir(folder): 
-        return []
+    if not os.path.isdir(folder): return []
     return [os.path.join(folder,f) for f in sorted(os.listdir(folder)) if os.path.splitext(f)[1].lower() in ALLOWED_EXTS]
 
 def pick_random_image(folder: str) -> Optional[str]:
     imgs = list_images(folder)
-    return os.path.abspath(random.choice(imgs)) if imgs else None
+    return random.choice(imgs) if imgs else None
 
 # -----------------------------
 # 이벤트
@@ -44,20 +36,16 @@ async def on_ready():
 
 @bot.event
 async def on_message(msg: discord.Message):
-    if not msg or getattr(msg.author,'bot',False): 
-        return
-    # 포인트 적립
+    if not msg or getattr(msg.author,'bot',False): return
     added = msg.content.count("똥") + msg.content.count("설사")*10
     if added:
         points[msg.author.id] = points.get(msg.author.id,0) + added
-    # 라이어게임 설명 접수
     sess = liar_sessions.get(getattr(msg.channel,'id',None))
     if sess and sess.get('phase') == 'explain' and msg.author.id in sess.get('players',[]):
         c = msg.content.strip()
         if c.startswith(';;'):
             sess.setdefault('explanations',{})[msg.author.id] = c[2:].strip()
             await msg.channel.send(f"{msg.author.display_name} 님의 설명 접수되었습니다.")
-            # 모든 설명 완료 시 투표 단계
             if len(sess['explanations']) >= len(sess['players']):
                 await auto_vote(sess, msg.channel)
     await bot.process_commands(msg)
@@ -89,16 +77,16 @@ async def donate_cmd(ctx,amount:int=None,*,note:str=""):
     if points.get(ctx.author.id,0) < amount:
         await ctx.send(f"❌ 보유 코인 부족. 현재: {points.get(ctx.author.id,0)}")
         return
-    
     points[ctx.author.id]-=amount
     img = pick_random_image(DONATE_DIR)
     msg = f"💸 {ctx.author.mention}님이 {amount}코인을 후원! 잔액: {points.get(ctx.author.id,0)}\n{note or '감사합니다!'}"
-
     try:
-        if img and os.path.isfile(img):
+        if img:
             await ctx.send(msg, file=discord.File(img))
         else:
             await ctx.send(msg)
+    except discord.Forbidden:
+        await ctx.send(msg + " (이미지 전송 권한 없음)")
     except Exception as e:
         print("[이미지 전송 오류]", e)
         await ctx.send(msg + " (이미지 전송 실패)")
@@ -119,12 +107,10 @@ async def gacha_cmd(ctx):
     msg=f"🎲 결과: {roll}\n{texts[outcome]}\n잔액: {points[uid]}"
     img=pick_random_image(os.path.join(SLOT_DIR,outcome)) or pick_random_image(SLOT_DIR)
     try: 
-        if img and os.path.isfile(img):
-            await ctx.send(msg, file=discord.File(img))
-        else:
-            await ctx.send(msg)
-    except Exception as e:
-        print("[이미지 전송 오류]", e)
+        await ctx.send(msg,file=discord.File(img)) if img else await ctx.send(msg)
+    except discord.Forbidden:
+        await ctx.send(msg+" (이미지 전송 권한 없음)")
+    except:
         await ctx.send(msg+" (이미지 전송 실패)")
 
 # -----------------------------
@@ -222,18 +208,20 @@ async def auto_vote(sess, channel):
     sess['phase'] = 'end'
     await channel.send("게임 종료")
 
+
 # -----------------------------
 # 봇 실행
 # -----------------------------
 if __name__ == "__main__":
-    token = input("봇 토큰 입력: ").strip()
-    try:
-        bot.run(token)
-    except discord.LoginFailure:
-        print("❌ 잘못된 토큰")
-    except Exception as e:
-        import traceback
-        print("[봇 실행 중 예외]")
-        traceback.print_exc()
-    finally:
-        input("종료하려면 엔터 키를 누르세요...")
+    token = os.environ.get("DISCORD_TOKEN")
+    if not token:
+        print("❌ 환경변수 DISCORD_TOKEN이 설정되지 않았습니다.")
+    else:
+        try:
+            bot.run(token)
+        except discord.LoginFailure:
+            print("❌ 잘못된 토큰")
+        except Exception as e:
+            import traceback
+            print("[봇 실행 중 예외]")
+            traceback.print_exc()
